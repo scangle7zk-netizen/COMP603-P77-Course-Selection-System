@@ -1,0 +1,6 @@
+﻿target/
+data/
+derby.log
+.idea/
+*.iml
+.DS_Store
