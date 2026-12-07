@@ -146,10 +146,12 @@ public class EnrollmentService {
 
         for (TimetableEntry candidate : candidateSlots) {
             for (TimetableEntry existing : mySlots) {
-                if (candidate.overlapsTime(existing)) {
-                    return "Schedule conflict: " + candidateCourseCode + " (" + candidate.getWeekdayName() + " "
-                            + candidate.getPeriodRange() + ") overlaps with your enrolled course "
-                            + existing.getCourseCode() + " (" + existing.getPeriodRange() + ").";
+                if (candidate.getTimetableId().equalsIgnoreCase(existing.getTimetableId())
+                        && candidate.overlapsTime(existing)) {
+                    return "Schedule conflict in " + candidate.getTimetableId() + ": " + candidateCourseCode
+                            + " (" + candidate.getWeekdayName() + " " + candidate.getPeriodRange()
+                            + ") overlaps with your enrolled course " + existing.getCourseCode()
+                            + " (" + existing.getPeriodRange() + ").";
                 }
             }
         }

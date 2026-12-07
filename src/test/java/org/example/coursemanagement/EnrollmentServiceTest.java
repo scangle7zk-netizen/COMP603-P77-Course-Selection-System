@@ -95,4 +95,33 @@ public class EnrollmentServiceTest {
         assertFalse(overLimit.isSuccess());
         assertTrue(overLimit.getMessage().contains("Credit limit exceeded"));
     }
+
+    @Test
+    public void rejectsOverlappingSlotInSameTimetable() {
+        // Teacher creates COMP688 and schedules it on Monday P1-P2 in TT-2026-S1 (same slot as COMP603)
+        assertTrue(controller.login(UserRole.TEACHER, "T001", "teacher123").isSuccess());
+        assertTrue(controller.createCourse("COMP688", "Parallel Systems", "Dr. Lee", 3, 20, "Desc").isSuccess());
+        assertTrue(controller.addArrangement("TT-2026-S1", "COMP688", 1, 1, 2, "WT-999").isSuccess());
+        controller.logout();
+
+        // S001 is already enrolled in COMP603 (Mon P1-P2 in TT-2026-S1) -> must reject clash
+        assertTrue(controller.login(UserRole.STUDENT, "S001", "student123").isSuccess());
+        ServiceResult<Void> clash = controller.enrollInCourse("COMP688");
+        assertFalse(clash.isSuccess());
+        assertTrue(clash.getMessage().contains("Schedule conflict"));
+    }
+
+    @Test
+    public void allowsSameSlotAcrossDifferentTimetables() {
+        // Teacher creates COMP699 and schedules it on Monday P1-P2 in TT-2026-S2 (a different semester timetable)
+        assertTrue(controller.login(UserRole.TEACHER, "T001", "teacher123").isSuccess());
+        assertTrue(controller.createCourse("COMP699", "AI Engineering", "Dr. Ada", 3, 25, "Semester 2 course").isSuccess());
+        assertTrue(controller.addArrangement("TT-2026-S2", "COMP699", 1, 1, 2, "WZ-301").isSuccess());
+        controller.logout();
+
+        // S001 is enrolled in COMP603 (Mon P1-P2 in TT-2026-S1); enrolling in TT-2026-S2 course must NOT falsely clash
+        assertTrue(controller.login(UserRole.STUDENT, "S001", "student123").isSuccess());
+        ServiceResult<Void> result = controller.enrollInCourse("COMP699");
+        assertTrue("Courses in different timetables should not conflict: " + result.getMessage(), result.isSuccess());
+    }
 }
