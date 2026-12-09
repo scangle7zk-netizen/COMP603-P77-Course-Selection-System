@@ -2,6 +2,8 @@ package org.example.coursemanagement;
 
 import com.formdev.flatlaf.FlatLightLaf;
 import java.awt.EventQueue;
+import java.util.Locale;
+import javax.swing.JComponent;
 import javax.swing.JOptionPane;
 import org.example.coursemanagement.controller.CourseManagementController;
 import org.example.coursemanagement.dao.DataAccessException;
@@ -13,6 +15,7 @@ public final class CourseManagementGuiApp {
     }
 
     public static void main(String[] args) {
+        JComponent.setDefaultLocale(Locale.ENGLISH);
         CourseManagementController controller;
         try {
             DatabaseManager.getInstance().initialize();
@@ -24,8 +27,6 @@ public final class CourseManagementGuiApp {
             exception.printStackTrace(System.err);
             return;
         }
-        Runtime.getRuntime().addShutdownHook(new Thread(
-                DatabaseManager.getInstance()::shutdownSafely, "derby-shutdown"));
         EventQueue.invokeLater(() -> {
             FlatLightLaf.setup();
             new CourseManagementFrame(controller).setVisible(true);

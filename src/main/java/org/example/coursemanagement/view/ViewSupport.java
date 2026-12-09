@@ -79,8 +79,8 @@ final class ViewSupport {
                 status.setText(result.getMessage());
                 return;
             }
-            error.setText("<html>" + result.getMessage().replace("&", "&amp;")
-                    .replace("<", "&lt;").replace(">", "&gt;") + "</html>");
+            error.setText("<html><div style='width: 300px'>" + result.getMessage().replace("&", "&amp;")
+                    .replace("<", "&lt;").replace(">", "&gt;") + "</div></html>");
         }
     }
 
