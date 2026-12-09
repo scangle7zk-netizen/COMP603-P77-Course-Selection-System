@@ -2,14 +2,21 @@ package org.example.coursemanagement.view;
 
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
+import java.util.List;
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
+import javax.swing.JTable;
 import javax.swing.JTextField;
 import org.example.coursemanagement.controller.CourseManagementController;
+import org.example.coursemanagement.dao.DataAccessException;
 import org.example.coursemanagement.model.Course;
 import org.example.coursemanagement.model.CourseSelection;
+import org.example.coursemanagement.model.StudentUser;
 import org.example.coursemanagement.model.TimetableEntry;
 
 final class StudentPanel extends JPanel {
@@ -21,33 +28,53 @@ final class StudentPanel extends JPanel {
             selection.getCourseCode(), selection.getCourseName(), selection.getTeacherName(), selection.getCredits()},
             "Code", "Course", "Teacher", "Credits");
     private final ViewSupport.Rows<TimetableEntry> schedule = TimetableViews.entryRows();
+    private final JTable courseTable = courses.table("Course catalogue");
+    private final JTable enrollmentTable = selections.table("My enrolments");
+    private final JTextField search = new JTextField(24);
+    private final JProgressBar credits;
+    private final JLabel status;
+    private String activeSearch = "";
 
     StudentPanel(CourseManagementController controller, JLabel status) {
         super(new BorderLayout());
         this.controller = controller;
+        this.status = status;
+        StudentUser student = (StudentUser) controller.getCurrentUser();
+        credits = new JProgressBar(0, student.getMaxCredits());
+        credits.setStringPainted(true);
+        credits.getAccessibleContext().setAccessibleName("Credit usage");
+        JPanel summary = new JPanel(new BorderLayout(10, 0));
+        summary.setBorder(BorderFactory.createEmptyBorder(0, 2, 10, 2));
+        JLabel creditLabel = new JLabel("Credit usage");
+        creditLabel.setLabelFor(credits);
+        summary.add(creditLabel, BorderLayout.WEST);
+        summary.add(credits);
+        add(summary, BorderLayout.NORTH);
 
-        JTextField enrollCode = new JTextField(10);
         var enrollTools = new JPanel(new FlowLayout(FlowLayout.LEADING));
-        enrollTools.add(new JLabel("Course code"));
-        enrollTools.add(enrollCode);
-        enrollTools.add(ViewSupport.button("Enrol", () -> ViewSupport.report(this, status,
-                () -> controller.enrollInCourse(enrollCode.getText()))));
+        JLabel searchLabel = new JLabel("Find courses");
+        searchLabel.setLabelFor(search);
+        enrollTools.add(searchLabel);
+        enrollTools.add(search);
+        search.addActionListener(event -> search());
+        enrollTools.add(ViewSupport.button("Search", this::search));
+        enrollTools.add(ViewSupport.button("Clear search", () -> {
+            search.setText("");
+            search();
+        }));
+        enrollTools.add(rowAction(courseTable, "Enrol in selected course", this::enrol));
 
-        JTextField dropCode = new JTextField(10);
         var dropTools = new JPanel(new FlowLayout(FlowLayout.LEADING));
-        dropTools.add(new JLabel("Course code"));
-        dropTools.add(dropCode);
-        dropTools.add(ViewSupport.button("Drop course", () -> ViewSupport.report(this, status,
-                () -> controller.dropCourse(dropCode.getText()))));
+        dropTools.add(rowAction(enrollmentTable, "Drop selected course", this::drop));
 
         JTabbedPane tabs = new JTabbedPane();
-        tabs.addTab("Course catalogue", tablePage(enrollTools, courses.table("Course catalogue")));
-        tabs.addTab("My enrolments", tablePage(dropTools, selections.table("My enrolments")));
+        tabs.addTab("Course catalogue", tablePage(enrollTools, courseTable));
+        tabs.addTab("My enrolments", tablePage(dropTools, enrollmentTable));
         tabs.addTab("My timetable", new JScrollPane(schedule.table("Personal timetable")));
         add(tabs);
     }
 
-    private JPanel tablePage(JPanel tools, javax.swing.JTable table) {
+    private JPanel tablePage(JPanel tools, JTable table) {
         JPanel page = new JPanel(new BorderLayout(0, 8));
         page.add(tools, BorderLayout.NORTH);
         page.add(new JScrollPane(table));
@@ -55,8 +82,51 @@ final class StudentPanel extends JPanel {
     }
 
     void refresh() {
-        courses.set(controller.listAllCourses());
+        courses.set(findCourses(activeSearch));
         selections.set(controller.getMySelections());
         schedule.set(controller.getMyPersonalSchedule());
+        int used = controller.getMyTotalCredits();
+        credits.setValue(used);
+        credits.setString(used + " / " + credits.getMaximum() + " credits");
+    }
+
+    private List<Course> findCourses(String query) {
+        return query.isEmpty() ? controller.listAllCourses() : controller.searchCourses(query);
+    }
+
+    private void search() {
+        String query = search.getText().strip();
+        try {
+            List<Course> matches = findCourses(query);
+            activeSearch = query;
+            courses.set(matches);
+            status.setText(matches.isEmpty() ? "No courses match your search."
+                    : matches.size() + (matches.size() == 1 ? " course found." : " courses found."));
+        } catch (DataAccessException exception) {
+            exception.printStackTrace(System.err);
+            ViewSupport.showError(this, "The course search could not be completed.");
+        }
+    }
+
+    private JButton rowAction(JTable table, String label, Runnable action) {
+        JButton button = ViewSupport.button(label, action);
+        button.setEnabled(false);
+        table.getSelectionModel().addListSelectionListener(event -> button.setEnabled(table.getSelectedRow() >= 0));
+        return button;
+    }
+
+    private void enrol() {
+        Course course = courses.selected(courseTable);
+        if (course != null) {
+            ViewSupport.report(this, status, () -> controller.enrollInCourse(course.getCourseCode()));
+        }
+    }
+
+    private void drop() {
+        CourseSelection selection = selections.selected(enrollmentTable);
+        if (selection != null && ViewSupport.confirm(this, "Confirm course drop",
+                "Drop " + selection.getCourseCode() + " - " + selection.getCourseName() + "?")) {
+            ViewSupport.report(this, status, () -> controller.dropCourse(selection.getCourseCode()));
+        }
     }
 }

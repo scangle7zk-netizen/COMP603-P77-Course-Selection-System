@@ -48,12 +48,30 @@ final class LoginPanel extends JPanel {
                 BorderFactory.createEmptyBorder(20, 24, 20, 24)));
         card.add(new JLabel("Sign in to your course account"), BorderLayout.NORTH);
         card.add(form, BorderLayout.CENTER);
-        card.add(buttons, BorderLayout.SOUTH);
+        JPanel footer = new JPanel(new BorderLayout(0, 8));
+        footer.add(buttons, BorderLayout.NORTH);
+        footer.add(demoAccounts(), BorderLayout.SOUTH);
+        card.add(footer, BorderLayout.SOUTH);
         add(card);
     }
 
     JButton signInButton() {
         return signIn;
+    }
+
+    private JPanel demoAccounts() {
+        JPanel accounts = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 6));
+        accounts.setBorder(BorderFactory.createTitledBorder("Local demo accounts"));
+        accounts.add(ViewSupport.button("Student · S001", () -> fillDemo(UserRole.STUDENT, "S001", "student123")));
+        accounts.add(ViewSupport.button("Teacher · T001", () -> fillDemo(UserRole.TEACHER, "T001", "teacher123")));
+        return accounts;
+    }
+
+    private void fillDemo(UserRole demoRole, String demoId, String demoPassword) {
+        role.setSelectedItem(demoRole);
+        id.setText(demoId);
+        password.setText(demoPassword);
+        signIn.requestFocusInWindow();
     }
 
     private void register(CourseManagementController controller, JLabel status) {
