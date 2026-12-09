@@ -1,6 +1,7 @@
 package org.example.coursemanagement.view;
 
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.util.List;
 import javax.swing.DefaultComboBoxModel;
@@ -9,10 +10,14 @@ import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JSpinner;
+import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
+import javax.swing.SpinnerNumberModel;
 import org.example.coursemanagement.controller.CourseManagementController;
 import org.example.coursemanagement.dao.DataAccessException;
+import org.example.coursemanagement.model.Course;
 import org.example.coursemanagement.model.Timetable;
 import org.example.coursemanagement.model.TimetableEntry;
 import org.example.coursemanagement.service.ServiceResult;
@@ -23,6 +28,7 @@ final class ScheduleAdminPanel extends JPanel {
     private final JComboBox<Timetable> timetable = new JComboBox<>();
     private final ViewSupport.Rows<TimetableEntry> entries = TimetableViews.entryRows();
     private final JTable table = entries.table("Timetable entries");
+    private final WeeklyScheduleGridPanel grid = new WeeklyScheduleGridPanel();
     private final JButton add;
     private final JButton edit;
     private final JButton remove;
@@ -42,8 +48,6 @@ final class ScheduleAdminPanel extends JPanel {
         actions.add(timetable);
         actions.add(ViewSupport.button("New timetable", this::createTimetable));
         actions.add(add);
-        actions.add(edit);
-        actions.add(remove);
         timetable.addActionListener(event -> {
             if (!selecting) {
                 try {
@@ -51,6 +55,7 @@ final class ScheduleAdminPanel extends JPanel {
                 } catch (DataAccessException exception) {
                     exception.printStackTrace(System.err);
                     entries.set(List.of());
+                    grid.setEntries(List.of());
                     updateActions();
                     ViewSupport.showError(this, "The selected timetable could not be loaded.");
                 }
@@ -59,7 +64,16 @@ final class ScheduleAdminPanel extends JPanel {
         table.getSelectionModel().addListSelectionListener(event -> updateActions());
         updateActions();
         add(actions, BorderLayout.NORTH);
-        add(new JScrollPane(table));
+        JPanel list = new JPanel(new BorderLayout(0, 8));
+        JPanel editActions = new JPanel(new FlowLayout(FlowLayout.LEADING));
+        editActions.add(edit);
+        editActions.add(remove);
+        list.add(editActions, BorderLayout.NORTH);
+        list.add(new JScrollPane(table));
+        JTabbedPane views = new JTabbedPane();
+        views.addTab("Weekly grid", grid);
+        views.addTab("Edit slots", list);
+        add(views);
     }
 
     void refresh() {
@@ -81,7 +95,9 @@ final class ScheduleAdminPanel extends JPanel {
 
     private void refreshEntries() {
         Timetable selected = (Timetable) timetable.getSelectedItem();
-        entries.set(selected == null ? List.of() : controller.getTimetableEntries(selected.getTimetableId()));
+        List<TimetableEntry> current = selected == null ? List.of() : controller.getTimetableEntries(selected.getTimetableId());
+        entries.set(current);
+        grid.setEntries(current);
         updateActions();
     }
 
@@ -104,24 +120,43 @@ final class ScheduleAdminPanel extends JPanel {
         if (selected == null) {
             return;
         }
-        JTextField course = new JTextField(entry == null ? "" : entry.getCourseCode(), 20);
-        JTextField weekday = new JTextField(entry == null ? "" : String.valueOf(entry.getWeekday()), 20);
-        JTextField start = new JTextField(entry == null ? "" : String.valueOf(entry.getStartPeriod()), 20);
-        JTextField end = new JTextField(entry == null ? "" : String.valueOf(entry.getEndPeriod()), 20);
+        List<Course> catalogue;
+        try {
+            catalogue = controller.listAllCourses();
+        } catch (DataAccessException exception) {
+            exception.printStackTrace(System.err);
+            ViewSupport.showError(this, "The course catalogue could not be loaded.");
+            return;
+        }
+        if (catalogue.isEmpty()) {
+            ViewSupport.showError(this, "Add a course before scheduling a class.");
+            return;
+        }
+        JComboBox<Course> course = new JComboBox<>(catalogue.toArray(Course[]::new));
+        course.setPreferredSize(new Dimension(335, course.getPreferredSize().height));
+        JComboBox<String> weekday = new JComboBox<>(WeeklyScheduleGridPanel.DAYS);
+        if (entry != null) {
+            catalogue.stream().filter(item -> item.getCourseCode().equals(entry.getCourseCode()))
+                    .findFirst().ifPresent(course::setSelectedItem);
+            weekday.setSelectedIndex(entry.getWeekday() - 1);
+        }
+        JSpinner start = new JSpinner(new SpinnerNumberModel(entry == null ? 1 : entry.getStartPeriod(), 1, 12, 1));
+        JSpinner end = new JSpinner(new SpinnerNumberModel(entry == null ? 1 : entry.getEndPeriod(), 1, 12, 1));
         JTextField room = new JTextField(entry == null ? "" : entry.getLocation(), 20);
-        var form = new ViewSupport.Form().field("Course code", course).field("Weekday (1–7)", weekday)
+        var form = new ViewSupport.Form().field("Course", course).field("Day", weekday)
                 .field("First period", start).field("Last period", end).field("Room", room);
         ViewSupport.edit(this, entry == null ? "Add slot" : "Edit slot", form, status, () -> {
-            try {
-                int day = Integer.parseInt(weekday.getText().strip());
-                int first = Integer.parseInt(start.getText().strip());
-                int last = Integer.parseInt(end.getText().strip());
-                return entry == null
-                        ? controller.addArrangement(selected.getTimetableId(), course.getText(), day, first, last, room.getText())
-                        : controller.updateArrangement(entry.getEntryId(), course.getText(), day, first, last, room.getText());
-            } catch (NumberFormatException exception) {
-                return ServiceResult.fail("Weekday and periods must be whole numbers.");
+            Course selectedCourse = (Course) course.getSelectedItem();
+            if (selectedCourse == null) {
+                return ServiceResult.fail("Select a course.");
             }
+            String code = selectedCourse.getCourseCode();
+            int day = weekday.getSelectedIndex() + 1;
+            int first = (int) start.getValue();
+            int last = (int) end.getValue();
+            return entry == null
+                    ? controller.addArrangement(selected.getTimetableId(), code, day, first, last, room.getText())
+                    : controller.updateArrangement(entry.getEntryId(), code, day, first, last, room.getText());
         });
     }
 

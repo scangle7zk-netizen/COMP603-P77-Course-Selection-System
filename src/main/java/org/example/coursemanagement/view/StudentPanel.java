@@ -5,6 +5,7 @@ import java.awt.FlowLayout;
 import java.util.List;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
@@ -27,7 +28,10 @@ final class StudentPanel extends JPanel {
     private final ViewSupport.Rows<CourseSelection> selections = new ViewSupport.Rows<>(selection -> new Object[]{
             selection.getCourseCode(), selection.getCourseName(), selection.getTeacherName(), selection.getCredits()},
             "Code", "Course", "Teacher", "Credits");
-    private final ViewSupport.Rows<TimetableEntry> schedule = TimetableViews.entryRows();
+    private final WeeklyScheduleGridPanel schedule = new WeeklyScheduleGridPanel();
+    private final JComboBox<String> scheduleFilter = new JComboBox<>();
+    private List<TimetableEntry> personalEntries = List.of();
+    private boolean updatingScheduleFilter;
     private final JTable courseTable = courses.table("Course catalogue");
     private final JTable enrollmentTable = selections.table("My enrolments");
     private final JTextField search = new JTextField(24);
@@ -70,7 +74,7 @@ final class StudentPanel extends JPanel {
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("Course catalogue", tablePage(enrollTools, courseTable));
         tabs.addTab("My enrolments", tablePage(dropTools, enrollmentTable));
-        tabs.addTab("My timetable", new JScrollPane(schedule.table("Personal timetable")));
+        tabs.addTab("My timetable", schedulePage());
         add(tabs);
     }
 
@@ -84,10 +88,52 @@ final class StudentPanel extends JPanel {
     void refresh() {
         courses.set(findCourses(activeSearch));
         selections.set(controller.getMySelections());
-        schedule.set(controller.getMyPersonalSchedule());
+        personalEntries = controller.getMyPersonalSchedule();
+        refreshScheduleOptions();
         int used = controller.getMyTotalCredits();
         credits.setValue(used);
         credits.setString(used + " / " + credits.getMaximum() + " credits");
+    }
+
+    private JPanel schedulePage() {
+        JPanel page = new JPanel(new BorderLayout(0, 8));
+        JPanel tools = new JPanel(new FlowLayout(FlowLayout.LEADING));
+        JLabel label = new JLabel("Timetable");
+        label.setLabelFor(scheduleFilter);
+        tools.add(label);
+        tools.add(scheduleFilter);
+        scheduleFilter.addActionListener(event -> {
+            if (!updatingScheduleFilter) {
+                showSchedule();
+            }
+        });
+        page.add(tools, BorderLayout.NORTH);
+        page.add(schedule);
+        return page;
+    }
+
+    private void refreshScheduleOptions() {
+        Object previous = scheduleFilter.getSelectedItem();
+        List<String> timetableIds = personalEntries.stream().map(TimetableEntry::getTimetableId)
+                .distinct().sorted().toList();
+        updatingScheduleFilter = true;
+        try {
+            scheduleFilter.removeAllItems();
+            scheduleFilter.addItem("All timetables");
+            timetableIds.forEach(scheduleFilter::addItem);
+            if (timetableIds.contains(previous)) {
+                scheduleFilter.setSelectedItem(previous);
+            }
+        } finally {
+            updatingScheduleFilter = false;
+        }
+        showSchedule();
+    }
+
+    private void showSchedule() {
+        Object selected = scheduleFilter.getSelectedItem();
+        schedule.setEntries(scheduleFilter.getSelectedIndex() <= 0 ? personalEntries : personalEntries.stream()
+                .filter(entry -> entry.getTimetableId().equals(selected)).toList());
     }
 
     private List<Course> findCourses(String query) {
