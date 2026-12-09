@@ -2,6 +2,8 @@ package org.example.coursemanagement;
 
 import com.formdev.flatlaf.FlatLightLaf;
 import java.awt.EventQueue;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.util.Locale;
 import javax.swing.JComponent;
 import javax.swing.JOptionPane;
@@ -16,9 +18,10 @@ public final class CourseManagementGuiApp {
 
     public static void main(String[] args) {
         JComponent.setDefaultLocale(Locale.ENGLISH);
+        DatabaseManager database = DatabaseManager.getInstance();
         CourseManagementController controller;
         try {
-            DatabaseManager.getInstance().initialize();
+            database.initialize();
             controller = CourseManagementController.createDefault();
         } catch (DataAccessException exception) {
             EventQueue.invokeLater(() -> JOptionPane.showMessageDialog(null,
@@ -29,7 +32,14 @@ public final class CourseManagementGuiApp {
         }
         EventQueue.invokeLater(() -> {
             FlatLightLaf.setup();
-            new CourseManagementFrame(controller).setVisible(true);
+            CourseManagementFrame frame = new CourseManagementFrame(controller);
+            frame.addWindowListener(new WindowAdapter() {
+                @Override
+                public void windowClosed(WindowEvent event) {
+                    database.shutdownEngine();
+                }
+            });
+            frame.setVisible(true);
         });
     }
 }

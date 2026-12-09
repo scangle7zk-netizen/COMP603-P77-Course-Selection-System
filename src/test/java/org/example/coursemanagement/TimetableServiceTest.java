@@ -69,6 +69,40 @@ public class TimetableServiceTest {
     }
 
     @Test
+    public void rejectsAddingOverlappingSlotForSharedStudentsInDifferentRooms() {
+        enrollDemoStudentInComp610();
+
+        var conflict = controller.addArrangement("TT-2026-S1", "COMP610", 1, 2, 3, "WZ-100");
+        assertFalse(conflict.isSuccess());
+        assertTrue(conflict.getMessage().contains("Student timetable conflict"));
+        assertEquals(5, controller.getTimetableEntries("TT-2026-S1").size());
+
+        var otherTimetable = controller.addArrangement("TT-2026-S2", "COMP610", 1, 2, 3, "WZ-100");
+        assertTrue(otherTimetable.getMessage(), otherTimetable.isSuccess());
+        var noSharedStudents = controller.addArrangement("TT-2026-S1", "COMP604", 1, 2, 3, "WZ-100");
+        assertTrue(noSharedStudents.getMessage(), noSharedStudents.isSuccess());
+    }
+
+    @Test
+    public void rejectsMovingSlotIntoConflictAndKeepsTheOriginalSlot() {
+        enrollDemoStudentInComp610();
+        TimetableEntry original = controller.getTimetableEntries("TT-2026-S1").stream()
+                .filter(entry -> entry.getCourseCode().equals("COMP610"))
+                .findFirst().orElseThrow();
+
+        var conflict = controller.updateArrangement(original.getEntryId(), "COMP610", 1, 1, 2, "WZ-100");
+        assertFalse(conflict.isSuccess());
+        assertTrue(conflict.getMessage().contains("Student timetable conflict"));
+
+        TimetableEntry persisted = controller.getTimetableEntries("TT-2026-S1").stream()
+                .filter(entry -> entry.getEntryId() == original.getEntryId())
+                .findFirst().orElseThrow();
+        assertEquals(original.getWeekday(), persisted.getWeekday());
+        assertEquals(original.getPeriodRange(), persisted.getPeriodRange());
+        assertEquals(original.getLocation(), persisted.getLocation());
+    }
+
+    @Test
     public void updatesAndDeletesTimetableEntry() {
         ServiceResult<TimetableEntry> created = controller.addArrangement(
                 "TT-2026-S2", "COMP603", 2, 1, 2, "LAB-101");
@@ -84,5 +118,14 @@ public class TimetableServiceTest {
         ServiceResult<Void> deleted = controller.deleteArrangement(entryId);
         assertTrue(deleted.isSuccess());
         assertTrue(controller.getTimetableEntries("TT-2026-S2").isEmpty());
+    }
+
+    private void enrollDemoStudentInComp610() {
+        controller.logout();
+        assertTrue(controller.login(UserRole.STUDENT, "S001", "student123").isSuccess());
+        var enrolled = controller.enrollInCourse("COMP610");
+        assertTrue(enrolled.getMessage(), enrolled.isSuccess());
+        controller.logout();
+        assertTrue(controller.login(UserRole.TEACHER, "T001", "teacher123").isSuccess());
     }
 }

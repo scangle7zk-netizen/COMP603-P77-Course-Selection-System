@@ -2,6 +2,7 @@ package org.example.coursemanagement.service;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.example.coursemanagement.dao.AuditLogDAO;
 import org.example.coursemanagement.dao.CourseDAO;
@@ -181,6 +182,7 @@ public class TimetableService {
 
     private String findConflict(String timetableId, TimetableEntry candidate, int excludeEntryId) {
         List<TimetableEntry> existing = timetableDAO.findEntriesByTimetable(timetableId);
+        Set<String> candidateStudents = Set.copyOf(selectionDAO.findStudentIdsByCourse(candidate.getCourseCode()));
         for (TimetableEntry entry : existing) {
             if (entry.getEntryId() == excludeEntryId) {
                 continue;
@@ -194,6 +196,12 @@ public class TimetableService {
             }
             if (entry.getCourseCode().equalsIgnoreCase(candidate.getCourseCode())) {
                 return "Course conflict: " + entry.getCourseCode() + " is already scheduled on "
+                        + entry.getWeekdayName() + " " + entry.getPeriodRange() + ".";
+            }
+            if (!candidateStudents.isEmpty() && selectionDAO.findStudentIdsByCourse(entry.getCourseCode())
+                    .stream().anyMatch(candidateStudents::contains)) {
+                return "Student timetable conflict: students enrolled in both " + candidate.getCourseCode()
+                        + " and " + entry.getCourseCode() + " already have a class on "
                         + entry.getWeekdayName() + " " + entry.getPeriodRange() + ".";
             }
         }

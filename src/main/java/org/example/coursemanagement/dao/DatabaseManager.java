@@ -21,7 +21,6 @@ public final class DatabaseManager {
 
     private String dbPath;
     private Connection connection;
-    private boolean initialized;
 
     private DatabaseManager(String dbPath) {
         this.dbPath = dbPath;
@@ -45,7 +44,6 @@ public final class DatabaseManager {
     public synchronized void configureForTesting(Path testDbDir) {
         shutdownSafely();
         this.dbPath = testDbDir.toAbsolutePath().toString().replace('\\', '/');
-        this.initialized = false;
     }
 
     /**
@@ -54,7 +52,6 @@ public final class DatabaseManager {
     public synchronized void resetToDefaultPath() {
         shutdownSafely();
         this.dbPath = DEFAULT_DB_DIR;
-        this.initialized = false;
     }
 
     public synchronized Connection getConnection() {
@@ -62,11 +59,12 @@ public final class DatabaseManager {
             if (connection == null || connection.isClosed()) {
                 String url = "jdbc:derby:" + dbPath + ";create=true";
                 connection = DriverManager.getConnection(url);
-            }
-            if (!initialized) {
-                initializeSchema(connection);
-                seedDemoDataIfEmpty(connection);
-                initialized = true;
+                try {
+                    initializeDatabase(connection);
+                } catch (SQLException | RuntimeException exception) {
+                    shutdownSafely();
+                    throw exception;
+                }
             }
             return connection;
         } catch (SQLException ex) {
@@ -79,29 +77,57 @@ public final class DatabaseManager {
     }
 
     public synchronized void shutdownSafely() {
-        if (connection != null) {
-            try {
-                if (!connection.isClosed()) {
-                    connection.close();
-                }
-            } catch (SQLException ignored) {
-                // Ignore close error during shutdown
-            } finally {
-                connection = null;
+        if (connection == null) {
+            return;
+        }
+        try {
+            connection.close();
+        } catch (SQLException exception) {
+            System.err.println("Could not close the Derby connection: " + exception.getMessage());
+        } finally {
+            connection = null;
+        }
+        try {
+            DriverManager.getConnection("jdbc:derby:" + dbPath + ";shutdown=true");
+        } catch (SQLException exception) {
+            if (!"08006".equals(exception.getSQLState())) {
+                System.err.println("Could not shut down the Derby database: " + exception.getMessage());
             }
         }
-        if (dbPath != null) {
-            try {
-                DriverManager.getConnection("jdbc:derby:" + dbPath + ";shutdown=true");
-            } catch (SQLException ex) {
-                // SQLState 08006 / XJ015 indicates normal Derby Embedded shutdown
-                String state = ex.getSQLState();
-                if (!"08006".equals(state) && !"XJ015".equals(state)) {
-                    // Database may not have been booted yet; ignore cleanly
-                }
+    }
+
+    /** Stops the engine and its background services when the desktop application exits. */
+    public synchronized void shutdownEngine() {
+        shutdownSafely();
+        try {
+            DriverManager.getConnection("jdbc:derby:;shutdown=true;deregister=false");
+        } catch (SQLException exception) {
+            // Derby reports a successful system shutdown through SQL state XJ015.
+            if (!"XJ015".equals(exception.getSQLState())) {
+                System.err.println("Could not shut down the Derby engine: " + exception.getMessage());
             }
         }
-        initialized = false;
+    }
+
+    private void initializeDatabase(Connection conn) throws SQLException {
+        conn.setAutoCommit(false);
+        try {
+            // An existing USERS table identifies a database even when its business tables are empty.
+            boolean firstRun = !tableExists(conn, "USERS");
+            initializeSchema(conn);
+            if (firstRun) {
+                seedDemoData(conn);
+            }
+            conn.commit();
+        } catch (SQLException | RuntimeException exception) {
+            try {
+                conn.rollback();
+            } catch (SQLException rollbackFailure) {
+                exception.addSuppressed(rollbackFailure);
+            }
+            throw exception;
+        }
+        conn.setAutoCommit(true);
     }
 
     private void initializeSchema(Connection conn) throws SQLException {
@@ -166,71 +192,62 @@ public final class DatabaseManager {
     }
 
     private void createTableIfMissing(Connection conn, String tableName, String ddl) throws SQLException {
+        if (!tableExists(conn, tableName)) {
+            try (Statement stmt = conn.createStatement()) {
+                stmt.executeUpdate(ddl);
+            }
+        }
+    }
+
+    private boolean tableExists(Connection conn, String tableName) throws SQLException {
         DatabaseMetaData meta = conn.getMetaData();
-        try (ResultSet rs = meta.getTables(null, null, tableName.toUpperCase(), new String[]{"TABLE"})) {
-            if (!rs.next()) {
-                try (Statement stmt = conn.createStatement()) {
-                    stmt.executeUpdate(ddl);
-                }
-            }
+        try (ResultSet rs = meta.getTables(null, conn.getSchema(), tableName, new String[]{"TABLE"})) {
+            return rs.next();
         }
     }
 
-    private void seedDemoDataIfEmpty(Connection conn) throws SQLException {
-        if (countRows(conn, "USERS") == 0) {
-            seedUser(conn, "T001", "TEACHER", "Dr. Alice Smith", "teacher123", "Computer Science");
-            seedUser(conn, "S001", "STUDENT", "Sitao Shen", "student123", "15");
-            seedUser(conn, "S002", "STUDENT", "Guanhong Chen", "student123", "15");
-        }
-        if (countRows(conn, "COURSES") == 0) {
-            seedCourse(conn, "COMP603", "Program Design & Construction", "Dr. Alice Smith", 4, 30,
-                    "OOP principles, software design patterns, GUI, Derby JDBC, and JUnit testing.");
-            seedCourse(conn, "COMP610", "Data Structures & Algorithms", "Prof. Bob Lin", 4, 25,
-                    "Trees, graphs, hashing, sorting, and algorithmic complexity analysis.");
-            seedCourse(conn, "COMP602", "Software Development Practice", "Dr. Carol Wang", 3, 20,
-                    "Agile engineering practices, Git collaboration, and team delivery.");
-            seedCourse(conn, "COMP507", "Database System Design", "Dr. David Chen", 3, 2,
-                    "Relational modelling, SQL queries, normalization, and transactions (small demo cap).");
-            seedCourse(conn, "COMP604", "Operating Systems", "Prof. Eva Patel", 4, 30,
-                    "Processes, threads, scheduling, concurrency, and memory management.");
-        }
-        if (countRows(conn, "TIMETABLES") == 0) {
-            seedTimetable(conn, "TT-2026-S1", "2026 Semester 1 Core Schedule");
-            seedTimetable(conn, "TT-2026-S2", "2026 Semester 2 Draft Schedule");
+    private void seedDemoData(Connection conn) throws SQLException {
+        seedUser(conn, "T001", "TEACHER", "Dr. Alice Smith", "teacher123", "Computer Science");
+        seedUser(conn, "S001", "STUDENT", "Sitao Shen", "student123", "15");
+        seedUser(conn, "S002", "STUDENT", "Guanhong Chen", "student123", "15");
 
-            seedEntry(conn, "TT-2026-S1", "COMP603", 1, 1, 2, "WZ-301");
-            seedEntry(conn, "TT-2026-S1", "COMP610", 2, 3, 4, "WZ-204");
-            seedEntry(conn, "TT-2026-S1", "COMP602", 3, 1, 2, "WT-105");
-            seedEntry(conn, "TT-2026-S1", "COMP507", 4, 5, 6, "WZ-402");
-            seedEntry(conn, "TT-2026-S1", "COMP604", 5, 3, 4, "WT-308");
-        }
-        if (countRows(conn, "SELECTIONS") == 0) {
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "INSERT INTO SELECTIONS (STUDENT_ID, COURSE_CODE) VALUES (?, ?)")) {
-                ps.setString(1, "S001");
-                ps.setString(2, "COMP603");
-                ps.executeUpdate();
-            }
-        }
-        if (countRows(conn, "AUDIT_LOGS") == 0) {
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "INSERT INTO AUDIT_LOGS (OPERATION, ACTOR_ROLE, ACTOR_ID, TARGET, RESULT, DETAILS) "
-                            + "VALUES (?, ?, ?, ?, ?, ?)")) {
-                ps.setString(1, "SYSTEM_INIT");
-                ps.setString(2, "SYSTEM");
-                ps.setString(3, "DERBY_EMBEDDED");
-                ps.setString(4, "SCHEMA_V2");
-                ps.setString(5, "SUCCESS");
-                ps.setString(6, "Initialized embedded Derby schema and seeded default demo records.");
-                ps.executeUpdate();
-            }
-        }
-    }
+        seedCourse(conn, "COMP603", "Program Design & Construction", "Dr. Alice Smith", 4, 30,
+                "OOP principles, software design patterns, GUI, Derby JDBC, and JUnit testing.");
+        seedCourse(conn, "COMP610", "Data Structures & Algorithms", "Prof. Bob Lin", 4, 25,
+                "Trees, graphs, hashing, sorting, and algorithmic complexity analysis.");
+        seedCourse(conn, "COMP602", "Software Development Practice", "Dr. Carol Wang", 3, 20,
+                "Agile engineering practices, Git collaboration, and team delivery.");
+        seedCourse(conn, "COMP507", "Database System Design", "Dr. David Chen", 3, 2,
+                "Relational modelling, SQL queries, normalization, and transactions (small demo cap).");
+        seedCourse(conn, "COMP604", "Operating Systems", "Prof. Eva Patel", 4, 30,
+                "Processes, threads, scheduling, concurrency, and memory management.");
 
-    private int countRows(Connection conn, String tableName) throws SQLException {
-        try (Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM " + tableName)) {
-            return rs.next() ? rs.getInt(1) : 0;
+        seedTimetable(conn, "TT-2026-S1", "2026 Semester 1 Core Schedule");
+        seedTimetable(conn, "TT-2026-S2", "2026 Semester 2 Draft Schedule");
+
+        seedEntry(conn, "TT-2026-S1", "COMP603", 1, 1, 2, "WZ-301");
+        seedEntry(conn, "TT-2026-S1", "COMP610", 2, 3, 4, "WZ-204");
+        seedEntry(conn, "TT-2026-S1", "COMP602", 3, 1, 2, "WT-105");
+        seedEntry(conn, "TT-2026-S1", "COMP507", 4, 5, 6, "WZ-402");
+        seedEntry(conn, "TT-2026-S1", "COMP604", 5, 3, 4, "WT-308");
+
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO SELECTIONS (STUDENT_ID, COURSE_CODE) VALUES (?, ?)")) {
+            ps.setString(1, "S001");
+            ps.setString(2, "COMP603");
+            ps.executeUpdate();
+        }
+
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO AUDIT_LOGS (OPERATION, ACTOR_ROLE, ACTOR_ID, TARGET, RESULT, DETAILS) "
+                        + "VALUES (?, ?, ?, ?, ?, ?)")) {
+            ps.setString(1, "SYSTEM_INIT");
+            ps.setString(2, "SYSTEM");
+            ps.setString(3, "DERBY_EMBEDDED");
+            ps.setString(4, "SCHEMA_V2");
+            ps.setString(5, "SUCCESS");
+            ps.setString(6, "Initialized embedded Derby schema and seeded default demo records.");
+            ps.executeUpdate();
         }
     }
 

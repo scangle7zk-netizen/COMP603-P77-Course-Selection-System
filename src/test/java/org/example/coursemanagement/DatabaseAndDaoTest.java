@@ -66,6 +66,22 @@ public class DatabaseAndDaoTest {
     }
 
     @Test
+    public void keepsEnrollmentEmptyAfterDroppingTheLastSelectionAndRestarting() {
+        SelectionDAO selections = daoFactory.createSelectionDAO();
+        assertEquals(1, selections.findByStudentId("S001").size());
+        assertTrue(selections.delete("S001", "COMP603"));
+        assertTrue(selections.findByStudentId("S001").isEmpty());
+
+        dbManager.shutdownSafely();
+        dbManager.initialize();
+
+        assertTrue("Reopening Derby must preserve an empty enrollment list",
+                selections.findByStudentId("S001").isEmpty());
+        assertTrue("Reopening Derby must preserve the course itself",
+                daoFactory.createCourseDAO().findByCode("COMP603").isPresent());
+    }
+
+    @Test
     public void updatesAndDeletesCourseInDerby() {
         CourseDAO courseDAO = daoFactory.createCourseDAO();
         courseDAO.insert(new Course("COMP701", "Cloud Basics", "Dr. Alan", 3, 25, "Intro"));
